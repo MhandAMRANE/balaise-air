@@ -4,7 +4,7 @@
   "tags": ["balise"],
   "timezone": "browser",
   "refresh": "5s",
-  "time": { "from": "now-1h", "to": "now" },
+  "time": { "from": "now-1h", "to": "now+10m" },
   "schemaVersion": 39,
   "editable": true,
   "graphTooltip": 1,
@@ -13,7 +13,7 @@
       "id": 1,
       "type": "stat",
       "title": "État de la balise",
-      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 5 },
+      "gridPos": { "x": 0, "y": 0, "w": 5, "h": 5 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "balise-pg" },
       "targets": [
         {
@@ -52,10 +52,53 @@
       }
     },
     {
+      "id": 10,
+      "type": "stat",
+      "title": "État prévu dans 10 min",
+      "gridPos": { "x": 5, "y": 0, "w": 5, "h": 5 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "balise-pg" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "balise-pg" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT etat_prevu FROM predictions WHERE methode = 'tendance' AND date_prevue > now() + interval '7 minutes' ORDER BY date_prevue DESC LIMIT 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Pas de prévision",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "text", "value": null }] },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "Good": { "text": "Bon", "color": "green", "index": 0 },
+                "Moderate": { "text": "Moyen", "color": "orange", "index": 1 },
+                "Poor": { "text": "Mauvais", "color": "red", "index": 2 }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "values": false, "calcs": ["lastNotNull"], "fields": "/^etat_prevu$/" },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "auto"
+      }
+    },
+    {
       "id": 2,
       "type": "stat",
       "title": "Cause",
-      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 5 },
+      "gridPos": { "x": 10, "y": 0, "w": 5, "h": 5 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "balise-pg" },
       "targets": [
         {
@@ -89,7 +132,7 @@
       "id": 3,
       "type": "stat",
       "title": "Température",
-      "gridPos": { "x": 12, "y": 0, "w": 4, "h": 5 },
+      "gridPos": { "x": 15, "y": 0, "w": 3, "h": 5 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "balise-pg" },
       "targets": [
         {
@@ -131,7 +174,7 @@
       "id": 4,
       "type": "stat",
       "title": "Humidité",
-      "gridPos": { "x": 16, "y": 0, "w": 4, "h": 5 },
+      "gridPos": { "x": 18, "y": 0, "w": 3, "h": 5 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "balise-pg" },
       "targets": [
         {
@@ -173,7 +216,7 @@
       "id": 5,
       "type": "stat",
       "title": "Air",
-      "gridPos": { "x": 20, "y": 0, "w": 4, "h": 5 },
+      "gridPos": { "x": 21, "y": 0, "w": 3, "h": 5 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "balise-pg" },
       "targets": [
         {
@@ -223,6 +266,14 @@
           "format": "time_series",
           "rawQuery": true,
           "rawSql": "SELECT date_heure AS \"time\", temperature AS \"Température\" FROM mesures WHERE $__timeFilter(date_heure) ORDER BY 1"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "balise-pg" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_prevue AS \"time\", temperature_prevue AS \"Température prévue\" FROM predictions WHERE methode = 'tendance' AND $__timeFilter(date_prevue) ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -231,9 +282,18 @@
           "color": { "mode": "fixed", "fixedColor": "red" },
           "custom": { "lineWidth": 2, "fillOpacity": 10, "showPoints": "never" }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Température prévue" },
+            "properties": [
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } },
+              { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [10, 10] } },
+              { "id": "custom.fillOpacity", "value": 0 }
+            ]
+          }
+        ]
       },
-      "options": { "legend": { "showLegend": false }, "tooltip": { "mode": "single" } }
+      "options": { "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
     },
     {
       "id": 7,
@@ -249,6 +309,14 @@
           "format": "time_series",
           "rawQuery": true,
           "rawSql": "SELECT date_heure AS \"time\", humidite AS \"Humidité\" FROM mesures WHERE $__timeFilter(date_heure) ORDER BY 1"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "balise-pg" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_prevue AS \"time\", humidite_prevue AS \"Humidité prévue\" FROM predictions WHERE methode = 'tendance' AND $__timeFilter(date_prevue) ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -257,9 +325,18 @@
           "color": { "mode": "fixed", "fixedColor": "blue" },
           "custom": { "lineWidth": 2, "fillOpacity": 10, "showPoints": "never" }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Humidité prévue" },
+            "properties": [
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "light-blue" } },
+              { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [10, 10] } },
+              { "id": "custom.fillOpacity", "value": 0 }
+            ]
+          }
+        ]
       },
-      "options": { "legend": { "showLegend": false }, "tooltip": { "mode": "single" } }
+      "options": { "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
     },
     {
       "id": 8,
@@ -275,6 +352,14 @@
           "format": "time_series",
           "rawQuery": true,
           "rawSql": "SELECT date_heure AS \"time\", air AS \"Air\" FROM mesures WHERE $__timeFilter(date_heure) ORDER BY 1"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "balise-pg" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_prevue AS \"time\", air_prevu AS \"Air prévu\" FROM predictions WHERE methode = 'tendance' AND $__timeFilter(date_prevue) ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -283,9 +368,18 @@
           "color": { "mode": "fixed", "fixedColor": "purple" },
           "custom": { "lineWidth": 2, "fillOpacity": 10, "showPoints": "never" }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Air prévu" },
+            "properties": [
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "light-purple" } },
+              { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [10, 10] } },
+              { "id": "custom.fillOpacity", "value": 0 }
+            ]
+          }
+        ]
       },
-      "options": { "legend": { "showLegend": false }, "tooltip": { "mode": "single" } }
+      "options": { "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
     },
     {
       "id": 9,

@@ -31,8 +31,10 @@ Capteurs → ESP32-C6 → Wi-Fi / MQTT → Mosquitto (Docker) → recepteur.py �
 |---|---|
 | `docker-compose.yml` | Lance Mosquitto, PostgreSQL + TimescaleDB, Grafana et pgAdmin |
 | `mosquitto.conf` | Réglages du broker MQTT (utilisé par le conteneur Mosquitto) |
-| `init.sql` | Au premier démarrage : active TimescaleDB, crée la table `mesures` et la transforme en hypertable découpée par jour |
+| `init.sql` | Au premier démarrage : active TimescaleDB, crée les tables `mesures` et `predictions` (hypertables découpées par jour) |
 | **`recepteur.py`** | Reçoit les messages MQTT et les enregistre dans la table `mesures` |
+| **`prediction.py`** | Chaque minute, prévoit l'état dans 10 minutes et l'enregistre dans la table `predictions` |
+| `requetes/mae.sql` | Compare les prévisions aux mesures réelles (erreur moyenne, état juste, rappel, fausses alertes) |
 | `grafana/` | Source de données et tableau de bord Grafana, chargés automatiquement |
 | `.env` | Mots de passe de PostgreSQL et pgAdmin — **privé, jamais sur GitHub** |
 
@@ -260,6 +262,7 @@ Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias "Wi-Fi" | Select-Object IPA
 | 4 | Terminal 2 | `python recepteur.py` | `Connecté à PostgreSQL` puis `Connecté au broker` |
 | 5 | Navigateur | http://localhost:3000 → *Dashboards* → **Balise qualité de l'air** | le tableau de bord |
 | 6 | Thonny | **Stop**, puis ▶ sur `balise.py` | `Wi-Fi OK`, `Connecté au broker`, puis les mesures |
+| 7 | Terminal 3 (facultatif) | `python prediction.py` | une ligne `tendance` et une ligne `persistance` par minute, après 5 min de mesures |
 
 **Pourquoi la balise en dernier ?**
 - Sans broker, `client.connect()` échoue et le programme s'arrête.
@@ -298,7 +301,38 @@ avant de lancer un autre programme.
   si l'état reste Poor pendant 24 h.
 - Tout est défini dans `grafana/provisioning/alerting/discord.yml` (le texte du message y est écrit une seule fois,
   pour Discord et l'e-mail) ; l'URL du webhook et les identifiants Gmail viennent de `.env`.
-- Pour tester : approcher du parfum ou de l'alcool du capteur d'air (valeur > 1000 → Poor).
+- Pour tester : vaporiser du parfum ou de l'alcool **dans la pièce, à 1 ou 2 mètres de la balise**
+  (valeur > 1000 → Poor). Ne jamais vaporiser directement sur le capteur : la fiche du MP503 l'interdit.
+
+### Prédiction de l'état dans 10 minutes (`prediction.py`)
+
+Lancer dans un **3ᵉ terminal**, à côté de `recepteur.py` : `python prediction.py`.
+Chaque minute, il lit les 10 dernières minutes (moyennes par minute avec `time_bucket`) et enregistre
+**deux prévisions** dans la table `predictions` :
+
+| Méthode | Calcul |
+|---|---|
+| `tendance` | Une droite (régression linéaire, moindres carrés) par mesure — air, température, humidité —, prolongée de 10 minutes |
+| `persistance` | La référence : « rien ne change », les valeurs prévues sont celles de la dernière minute |
+
+- Moins de 5 minutes de mesures récentes → pas de prévision.
+- Chaque valeur prévue est bornée à ce que les capteurs peuvent mesurer (air 0–4095, humidité 0–100 %,
+  température −10 à 50 °C), puis l'état et la cause sont calculés avec **les mêmes règles que `balise.py`**.
+- Grafana affiche la méthode `tendance` : panneau **État prévu dans 10 min**, et courbes en pointillés
+  placées à l'heure prévue, à côté des courbes réelles.
+
+**Évaluer les prévisions** avec `requetes/mae.sql` (dans pgAdmin, ou
+`Get-Content requetes/mae.sql -Raw | docker compose exec -T postgres psql -U balise -d balise` dans PowerShell).
+Chaque prévision est comparée à la moyenne réelle de la minute prévue :
+
+| Critère | Signification |
+|---|---|
+| **MAE** (erreur absolue moyenne) | Écart moyen entre la valeur prévue et la valeur réelle, dans l'unité de la mesure. Plus petit = mieux |
+| **État juste** | % de prévisions qui donnent le bon état (Good / Moderate / Poor). Trompeur seul : comme Good est fréquent, dire « toujours Good » obtient déjà un bon score (colonne `toujours_good_pct`) |
+| **Rappel** | Parmi les minutes réellement Moderate ou Poor, % qui avaient été prévues non-Good. C'est la capacité à **voir venir** un problème |
+| **Fausses alertes** | Nombre de prévisions non-Good alors que l'état réel était Good |
+
+Une méthode n'est utile que si elle fait **mieux que la persistance**.
 
 ### pgAdmin — la base de données (http://localhost:5050)
 
