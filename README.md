@@ -21,7 +21,8 @@ Capteurs → ESP32-C6 → Wi-Fi / MQTT → Mosquitto (Docker) → recepteur.py �
 
 | Fichier | Rôle |
 |---|---|
-| **`balise.py`** | **Programme final** : mesure, décide l'état, allume la LED, envoie au PC |
+| **`balise.py`** | **Programme final** : mesure, décide l'état, allume la LED, envoie au PC (mode continu, toutes les 5 s) |
+| `balise_veille.py` | Même balise en **mode économie d'énergie** : une mesure par minute, deep sleep entre deux mesures |
 | `config.py` | Nom du Wi-Fi, mot de passe, IP du PC — **privé, jamais sur GitHub** |
 | `config_exemple.py` | Modèle à copier en `config.py` |
 
@@ -279,6 +280,69 @@ L'historique reste dans PostgreSQL ; les nouvelles mesures s'ajoutent à la suit
 **Balise autonome (sans PC)** : dans Thonny, *Fichier → Enregistrer sous → Appareil MicroPython*
 → `main.py`. Elle démarre seule dès qu'elle est alimentée. Ensuite, toujours cliquer sur **Stop**
 avant de lancer un autre programme.
+
+### Mode économie d'énergie (deep sleep) — `balise_veille.py`
+
+Préparation du passage sur batterie. Entre deux mesures, la carte se met en **deep sleep** :
+le processeur et le Wi-Fi sont coupés, et au réveil **la carte redémarre à zéro**
+(le fichier `main.py` est relancé depuis le début, toutes les variables sont perdues).
+
+**Un cycle (une mesure par minute)**
+
+| # | Étape | Détail |
+|---|---|---|
+| 0 | Sortie de secours | **Seulement après un vrai démarrage** (mise sous tension, RESET, chien de garde), pas après un réveil de deep sleep : LED **bleue 3 s** ; si le bouton **BOOT** est appuyé, pas de sommeil, la main est rendue à Thonny |
+| 1 | Cause du démarrage | `machine.reset_cause()` : réveil de deep sleep, mise sous tension, chien de garde… (elle décide aussi de l'étape 0) |
+| 2 | Chien de garde | `WDT(timeout=30000)` : si le programme se bloque 30 s (par exemple MQTT), la carte redémarre au lieu de vider la batterie |
+| 3 | Mesurer **avant** le Wi-Fi | DHT11 (3 essais espacés de 2 s), air = moyenne de 10 lectures |
+| 4 | État et cause | mêmes règles que `balise.py` ; la LED prend la couleur de l'état et reste allumée pendant le Wi-Fi et MQTT (pas d'attente en plus) |
+| 5 | Wi-Fi | 10 s maximum, sinon on se rendort |
+| 6 | MQTT | connexion, publication du même JSON sur `balise/mesures`, déconnexion |
+| 7 | Erreurs | toute erreur (DHT, Wi-Fi, MQTT) est affichée, puis on se rendort : jamais de blocage |
+| 8 | Dormir | LED éteinte (même après une erreur), Wi-Fi coupé, puis `machine.deepsleep()` pour le reste de la minute |
+
+La durée de la partie active est affichée à chaque cycle (`Partie active : … s`) pour le calcul de la consommation.
+Pour la réduire, la LED bleue de 3 s n'apparaît pas aux réveils, et la LED d'état n'ajoute pas d'attente :
+on gagne environ 5 s par cycle (estimation : environ 7-10 s avant, environ 2-5 s après, à mesurer sur la carte).
+
+Le programme n'a **pas de boucle** : il s'exécute une seule fois, de haut en bas, puis s'endort.
+C'est le réveil qui le relance (la carte redémarre à zéro et exécute `main.py` depuis la première ligne).
+
+**Installer** : enregistrer le fichier sur la carte sous le nom **`main.py`**
+(*Fichier → Enregistrer sous → Appareil MicroPython*), puis appuyer sur **RESET**.
+Le programme **doit** s'appeler `main.py` : c'est lui que la carte relance à chaque réveil
+(lancé avec ▶ depuis Thonny, il ne fait qu'un cycle, puis au réveil la carte lance l'ancien `main.py`).
+
+**Reprendre la main avec Thonny** (la carte est branchée sur le port « USB », l'USB natif de l'ESP32-C6 :
+pendant le deep sleep la connexion disparaît, Thonny affiche une déconnexion) :
+1. Appuyer **une fois** sur **RESET** → la LED devient bleue (attendre un réveil ne suffit pas :
+   après un réveil de deep sleep, il n'y a pas de LED bleue).
+2. **Pendant les 3 s de LED bleue**, maintenir **BOOT** → `Bouton BOOT appuyé : pas de sommeil`.
+3. Dans Thonny, cliquer sur **Stop** pour se reconnecter, puis supprimer ou renommer `main.py` sur la carte.
+
+⚠️ Ne pas maintenir BOOT **en appuyant sur RESET** : ça met la carte en mode de téléchargement du firmware.
+⚠️ **Stop** pendant la partie active arrête le programme, mais le chien de garde ne peut pas être arrêté :
+la carte redémarre 30 s plus tard. Il faut donc utiliser le bouton BOOT pendant la LED bleue.
+
+**Revenir au mode continu** : reprendre la main (ci-dessus), puis enregistrer `balise.py` sur la carte
+sous le nom `main.py` (ou supprimer `main.py` et lancer `balise.py` avec ▶).
+
+**Pourquoi le capteur d'air limite le gain** : son élément chauffant reste alimenté en permanence
+(on ne le coupe pas, sinon il lui faudrait 2-3 minutes de chauffe à chaque réveil). Il consomme environ
+**35 mA en continu** (3,3 V ÷ 95 Ω ≈ 35 mA, soit environ 0,115 W), même pendant le deep sleep.
+Le deep sleep économise le processeur et surtout le Wi-Fi, mais pas ce chauffage.
+
+**Protocole de mesure prévu** (testeur USB entre l'alimentation et la carte) :
+1. Remettre à zéro le compteur de mAh du testeur.
+2. **1 h en mode continu** (`balise.py`) → noter les mAh consommés.
+3. Remettre à zéro, puis **1 h en deep sleep** (`balise_veille.py` en `main.py`) → noter les mAh.
+4. Courant moyen (mA) = mAh consommés en 1 h.
+5. **Autonomie (h) = capacité de la batterie (mAh) × 0,8 ÷ courant moyen (mA)**
+   (le 0,8 garde une marge : on ne vide jamais complètement une batterie et le régulateur a des pertes).
+
+**Côté PC** : rien ne change (`recepteur.py`, Grafana, `prediction.py`). Avec une mesure par minute,
+`prediction.py` a toujours au moins 5 minutes de mesures dans sa fenêtre de 10 minutes, et l'alerte
+Grafana (qui regarde les 2 dernières minutes) trouve toujours une mesure récente.
 
 ---
 
