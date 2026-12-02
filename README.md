@@ -291,13 +291,13 @@ le processeur et le Wi-Fi sont coupés, et au réveil **la carte redémarre à z
 
 | # | Étape | Détail |
 |---|---|---|
-| 0 | Sortie de secours | **Seulement après un vrai démarrage** (mise sous tension, RESET, chien de garde), pas après un réveil de deep sleep : LED **bleue 3 s** ; si le bouton **BOOT** est appuyé, pas de sommeil, la main est rendue à Thonny |
-| 1 | Cause du démarrage | `machine.reset_cause()` : réveil de deep sleep, mise sous tension, chien de garde… (elle décide aussi de l'étape 0) |
-| 2 | Chien de garde | `WDT(timeout=30000)` : si le programme se bloque 30 s (par exemple MQTT), la carte redémarre au lieu de vider la batterie |
+| 0 | Sortie de secours | **Seulement après un vrai démarrage** (mise sous tension, RESET), pas après un réveil de deep sleep : LED **bleue 3 s** ; si le bouton **BOOT** est appuyé, pas de sommeil, la main est rendue à Thonny |
+| 1 | Cause du démarrage | `machine.reset_cause()` : réveil de deep sleep, mise sous tension, autre (elle décide aussi de l'étape 0) |
+| 2 | Jamais d'attente infinie | chaque étape qui attend a un délai maximum : DHT11 3 essais, Wi-Fi 10 s, **broker MQTT 5 s** (`client.connect(timeout=5)`) |
 | 3 | Mesurer **avant** le Wi-Fi | DHT11 (3 essais espacés de 2 s), air = moyenne de 10 lectures |
 | 4 | État et cause | mêmes règles que `balise.py` ; la LED prend la couleur de l'état et reste allumée pendant le Wi-Fi et MQTT (pas d'attente en plus) |
 | 5 | Wi-Fi | 10 s maximum, sinon on se rendort |
-| 6 | MQTT | connexion, publication du même JSON sur `balise/mesures`, déconnexion |
+| 6 | MQTT | connexion (5 s maximum, sinon erreur), publication du même JSON sur `balise/mesures`, déconnexion |
 | 7 | Erreurs | toute erreur (DHT, Wi-Fi, MQTT) est affichée, puis on se rendort : jamais de blocage |
 | 8 | Dormir | LED éteinte (même après une erreur), Wi-Fi coupé, puis `machine.deepsleep()` pour le reste de la minute |
 
@@ -307,6 +307,14 @@ on gagne environ 5 s par cycle (estimation : environ 7-10 s avant, environ 2-5 s
 
 Le programme n'a **pas de boucle** : il s'exécute une seule fois, de haut en bas, puis s'endort.
 C'est le réveil qui le relance (la carte redémarre à zéro et exécute `main.py` depuis la première ligne).
+
+Une fois `main.py` sur la carte, **Thonny n'est plus nécessaire** : il doit même être **fermé**, car en se
+connectant il envoie un Ctrl+C qui arrête le programme (la LED reste alors bleue et rien n'est envoyé).
+Le câble USB ne sert plus qu'à alimenter la carte ; les mesures passent par le Wi-Fi.
+
+**Résultat du test (02/12, 23:19 → 23:41, Thonny fermé)** : 23 mesures en 22 minutes, une toutes les
+**60,0 à 60,4 s** (les 0,2 s en plus = le redémarrage de la carte, avant `debut`). Un seul cycle raté sur 22
+(23:27, Wi-Fi ou broker trop lent) : la carte ne s'est pas bloquée, elle s'est rendormie et a repris au cycle suivant.
 
 **Installer** : enregistrer le fichier sur la carte sous le nom **`main.py`**
 (*Fichier → Enregistrer sous → Appareil MicroPython*), puis appuyer sur **RESET**.
@@ -320,9 +328,18 @@ pendant le deep sleep la connexion disparaît, Thonny affiche une déconnexion) 
 2. **Pendant les 3 s de LED bleue**, maintenir **BOOT** → `Bouton BOOT appuyé : pas de sommeil`.
 3. Dans Thonny, cliquer sur **Stop** pour se reconnecter, puis supprimer ou renommer `main.py` sur la carte.
 
+Après un deep sleep, le port COM ne revient **pas toujours tout seul** (Thonny : `could not open port`,
+ou le port n'apparaît plus) : appuyer sur **RESET**, ou débrancher et rebrancher le câble.
+
 ⚠️ Ne pas maintenir BOOT **en appuyant sur RESET** : ça met la carte en mode de téléchargement du firmware.
-⚠️ **Stop** pendant la partie active arrête le programme, mais le chien de garde ne peut pas être arrêté :
-la carte redémarre 30 s plus tard. Il faut donc utiliser le bouton BOOT pendant la LED bleue.
+**Stop** dans Thonny pendant la partie active arrête aussi le programme avant le sommeil
+(mais la partie active ne dure que quelques secondes : le bouton BOOT est plus pratique).
+
+**Pourquoi un délai MQTT plutôt qu'un chien de garde (WDT)** : `umqtt` n'a pas de délai par défaut,
+donc sans précaution `client.connect()` peut rester bloqué si le PC ne répond pas. On lui donne un délai
+de 5 s : c'est plus simple qu'un chien de garde, et un WDT ne peut plus être arrêté une fois lancé
+(il aurait redémarré la carte 30 s après un Stop dans Thonny). Limite : seuls les blocages prévus
+(capteur, Wi-Fi, broker) sont couverts, pas un blocage imprévu ailleurs dans le programme.
 
 **Revenir au mode continu** : reprendre la main (ci-dessus), puis enregistrer `balise.py` sur la carte
 sous le nom `main.py` (ou supprimer `main.py` et lancer `balise.py` avec ▶).
@@ -422,6 +439,8 @@ Une méthode n'est utile que si elle fait **mieux que la persistance**.
 | `password authentication failed for user "balise"` | Le mot de passe de `.env` a changé après la création de la base (il n'est lu qu'au premier démarrage) |
 | Rien n'arrive dans le terminal du récepteur | `balise.py` non lancé, ou conteneurs arrêtés |
 | Tableau de bord Grafana figé | `recepteur.py` arrêté |
+| `balise_veille.py` : LED **bleue qui reste allumée**, rien n'arrive | Thonny connecté a arrêté le programme → fermer Thonny, appuyer sur RESET |
+| `balise_veille.py` : port COM absent après un deep sleep | Normal pendant le sommeil ; s'il ne revient pas → RESET, ou débrancher / rebrancher |
 
 ---
 

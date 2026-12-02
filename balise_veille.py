@@ -1,4 +1,4 @@
-from machine import Pin, ADC, WDT
+from machine import Pin, ADC
 from neopixel import NeoPixel
 from umqtt.simple import MQTTClient
 import machine
@@ -14,6 +14,7 @@ from config import NOM_WIFI, MOT_DE_PASSE, BROKER
 # --- Réglages ---
 INTERVALLE = 60       # secondes entre le début de deux cycles
 DELAI_WIFI = 10       # secondes maximum pour se connecter au Wi-Fi
+DELAI_MQTT = 5        # secondes maximum pour parler au broker (sinon erreur, au lieu de bloquer)
 
 debut = time.ticks_ms()                # pour mesurer la durée de la partie active
 
@@ -95,7 +96,7 @@ def sortie_de_secours():
     couleur(0, 0, 0)
     return False
 
-
+# Si la lecture rate, elle réessaie jusqu'à 3 fois avant d'abandonner.
 def lire_dht11():
     # Trois essais, espacés de 2 s
     for essai in range(1, 4):
@@ -140,28 +141,24 @@ def connecter_wifi():
 
 
 def envoyer(mesure):
-    # MQTT : connexion, publication, déconnexion propre
+    # MQTT : connexion (DELAI_MQTT s au plus), publication, déconnexion propre
     client = MQTTClient("balise", BROKER)
-    client.connect()
+    client.connect(timeout=DELAI_MQTT)
     client.publish(b"balise/mesures", json.dumps(mesure).encode())
     client.disconnect()
     print("Envoyé :", mesure)
 
 
 def faire_un_cycle():
-    # 2. Chien de garde : si le programme se bloque 30 s, la carte redémarre
-    chien = WDT(timeout=30000)
-
-    # 3 à 7. Mesurer, décider, envoyer. Toute erreur est affichée, jamais bloquante.
+    # 3 à 7. Mesurer, décider, envoyer. Toute erreur est affichée, jamais bloquante :
+    # chaque étape qui attend a son délai maximum (DHT11 : 3 essais, Wi-Fi : 10 s, MQTT : 5 s).
     try:
         t, h = lire_dht11()
         a = lire_air()
         etat, cause = decider(t, h, a)
         print("Air :", a, "| T :", t, "°C | H :", h, "% | BALISE :", etat, "| Cause :", cause)
         montrer_etat(etat)
-        chien.feed()        # « tout va bien » : on remet le compte à rebours à 30 s
         connecter_wifi()
-        chien.feed()
         envoyer({"temperature": t, "humidite": h, "air": a, "etat": etat, "cause": cause})
     except Exception as erreur:
         print("ERREUR :", erreur, "-> on se rendort")
@@ -184,8 +181,6 @@ if cause_demarrage == machine.DEEPSLEEP_RESET:
     print("Démarrage : réveil après un deep sleep")
 elif cause_demarrage == machine.PWRON_RESET:
     print("Démarrage : mise sous tension")
-elif cause_demarrage == machine.WDT_RESET:
-    print("Démarrage : redémarrage par le chien de garde (un blocage a eu lieu)")
 else:
     print("Démarrage : autre cause, par exemple RESET (code", cause_demarrage, ")")
 
@@ -193,4 +188,4 @@ else:
 if cause_demarrage != machine.DEEPSLEEP_RESET and sortie_de_secours():
     print("Bouton BOOT appuyé : pas de sommeil, la main est rendue à Thonny")
 else:
-    faire_un_cycle()   # étapes 2 à 8, se termine par le deep sleep
+    faire_un_cycle()   # étapes 3 à 8, se termine par le deep sleep
